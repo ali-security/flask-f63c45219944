@@ -4,6 +4,7 @@ import pytest
 
 import flask
 from flask.globals import request_ctx
+from flask.sessions import SecureCookieSession
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -224,6 +225,25 @@ def test_session_error_pops_context():
     assert response.status_code == 500
     assert not flask.request
     assert not flask.current_app
+
+
+def test_session_property_marks_accessed(app):
+    ctx = app.test_request_context()
+    # The session is not opened until the context is pushed.
+    assert ctx.session is None
+
+    # The session can still be assigned before pushing.
+    session = SecureCookieSession({"fizz": "buzz"})
+    ctx.session = session
+    assert ctx._session is session
+    assert not session.accessed
+
+    with ctx:
+        assert not session.accessed
+        assert "fizz" in flask.session
+        assert session.accessed
+        assert request_ctx.session is session
+        assert not session.modified
 
 
 def test_session_dynamic_cookie_name():

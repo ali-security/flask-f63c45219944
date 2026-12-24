@@ -18,6 +18,8 @@ from werkzeug.routing import BuildError
 from werkzeug.routing import RequestRedirect
 
 import flask
+from flask.globals import request_ctx
+from flask.testing import FlaskClient
 
 require_cpython_gc = pytest.mark.skipif(
     python_implementation() != "CPython",
@@ -229,27 +231,46 @@ def test_endpoint_decorator(app, client):
     assert client.get("/foo/bar").data == b"bar"
 
 
-def test_session(app, client):
-    @app.route("/set", methods=["POST"])
-    def set():
-        assert not flask.session.accessed
-        assert not flask.session.modified
+def test_session_accessed(app: flask.Flask, client: FlaskClient) -> None:
+    @app.post("/")
+    def do_set():
         flask.session["value"] = flask.request.form["value"]
-        assert flask.session.accessed
-        assert flask.session.modified
         return "value set"
 
-    @app.route("/get")
-    def get():
-        assert not flask.session.accessed
-        assert not flask.session.modified
-        v = flask.session.get("value", "None")
-        assert flask.session.accessed
-        assert not flask.session.modified
-        return v
+    @app.get("/")
+    def do_get():
+        return flask.session.get("value", "None")
 
-    assert client.post("/set", data={"value": "42"}).data == b"value set"
-    assert client.get("/get").data == b"42"
+    @app.get("/nothing")
+    def do_nothing() -> str:
+        return ""
+
+    with client:
+        rv = client.get("/nothing")
+        assert "cookie" not in rv.vary
+        assert not request_ctx._session.accessed
+        assert not request_ctx._session.modified
+
+    with client:
+        rv = client.post(data={"value": "42"})
+        assert rv.text == "value set"
+        assert "cookie" in rv.vary
+        assert request_ctx._session.accessed
+        assert request_ctx._session.modified
+
+    with client:
+        rv = client.get()
+        assert rv.text == "42"
+        assert "cookie" in rv.vary
+        assert request_ctx._session.accessed
+        assert not request_ctx._session.modified
+
+    with client:
+        rv = client.get("/nothing")
+        assert rv.text == ""
+        assert "cookie" not in rv.vary
+        assert not request_ctx._session.accessed
+        assert not request_ctx._session.modified
 
 
 def test_session_path(app, client):
@@ -521,6 +542,30 @@ def test_session_vary_cookie(app, client):
         flask.session["test"] = "test"
         return response
 
+    @app.route("/contains")
+    def contains():
+        return str("test" in flask.session)
+
+    @app.route("/len")
+    def length():
+        return str(len(flask.session))
+
+    @app.route("/iter")
+    def iterate():
+        return ",".join(flask.session)
+
+    @app.route("/keys")
+    def keys():
+        return ",".join(flask.session.keys())
+
+    @app.route("/template")
+    def template():
+        return flask.render_template_string("{{ 'test' in session }}")
+
+    @app.route("/template-no-session")
+    def template_no_session():
+        return flask.render_template_string("{{ request.path }}")
+
     @app.route("/no-vary-header")
     def no_vary_header():
         return ""
@@ -542,6 +587,12 @@ def test_session_vary_cookie(app, client):
     expect("/clear")
     expect("/vary-cookie-header-set")
     expect("/vary-header-set", "Accept-Encoding, Accept-Language, Cookie")
+    expect("/contains")
+    expect("/len")
+    expect("/iter")
+    expect("/keys")
+    expect("/template")
+    expect("/template-no-session", None)
     expect("/no-vary-header", None)
 
 
